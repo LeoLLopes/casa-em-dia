@@ -1,0 +1,237 @@
+"use client";
+
+import { useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { Alert, Screen, ScreenHeader, Stepper, Switch } from "@/components/ui/controls";
+import { FREE_LIMITS, store, useDemo } from "@/lib/demo-store";
+import { DEMO_TZ } from "@/lib/mock";
+import { getTaskStatus, toLocalYmd, type Task } from "@/lib/recurrence";
+import { BTN, BTN2, CARD, FOCUS, MUTED, TONE } from "@/lib/ui";
+
+const QUICK = [1, 2, 3, 7, 14, 30];
+
+export function TaskConfigScreen({ taskId }: { taskId?: string }) {
+  const { tasks } = useDemo();
+  const found = taskId ? tasks.find((t) => t.id === taskId) : undefined;
+  // Guarda a última versão vista, para a tela não "piscar" depois de excluir
+  const kept = useRef<Task | undefined>(found);
+  if (found) kept.current = found;
+  const existing = found ?? kept.current;
+
+  if (taskId && !existing) {
+    return (
+      <Screen>
+        <ScreenHeader title="Editar tarefa" backHref="/hoje" />
+        <p className={`${CARD} p-4 text-[14.5px]`}>
+          Não encontrei essa tarefa.{" "}
+          <Link href="/configuracao-tarefa" className="font-semibold underline">
+            Criar uma nova
+          </Link>
+        </p>
+      </Screen>
+    );
+  }
+  return <TaskForm existing={existing} />;
+}
+
+function TaskForm({ existing }: { existing?: Task }) {
+  const router = useRouter();
+  const { tasks } = useDemo();
+  const [title, setTitle] = useState(existing?.title ?? "");
+  const [emoji, setEmoji] = useState(existing?.emoji ?? "🏠");
+  const [interval, setIntervalDays] = useState(existing?.interval_days ?? 7);
+  const [active, setActive] = useState(existing?.is_active ?? true);
+  const [error, setError] = useState<null | "name" | "limit">(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const othersActive = tasks.filter((t) => t.is_active && t.id !== existing?.id).length;
+  const statusLabel = existing ? getTaskStatus(existing, DEMO_TZ).label : "Vence hoje";
+
+  function save() {
+    if (!title.trim()) return setError("name");
+    if (active && othersActive >= FREE_LIMITS.tasks) return setError("limit");
+    const patch = { title: title.trim(), emoji: emoji.trim() || "🏠", interval_days: interval, is_active: active };
+    if (existing) {
+      store.updateTask(existing.id, patch);
+    } else {
+      store.addTask({
+        id: `task-${Date.now()}`,
+        household_id: "demo",
+        category: "casa",
+        micro_key: null,
+        last_done_at: null,
+        last_done_by: null,
+        next_due_on: toLocalYmd(new Date(), DEMO_TZ),
+        ...patch,
+      });
+    }
+    store.showToast("Tarefa salva");
+    router.push("/hoje");
+  }
+
+  function remove() {
+    if (!existing) return;
+    store.removeTask(existing.id);
+    store.showToast("Tarefa excluída");
+    router.push("/hoje");
+  }
+
+  const field = `${CARD} mt-1 h-14 px-3 ${FOCUS}`;
+
+  return (
+    <Screen>
+      <ScreenHeader title={existing ? "Editar tarefa" : "Nova tarefa"} backHref="/hoje" />
+
+      <div className="flex flex-col gap-4">
+        <div className="flex gap-3">
+          <label className="block">
+            <span className={`text-[13px] ${MUTED}`}>Ícone</span>
+            <input
+              value={emoji}
+              onChange={(e) => setEmoji(e.target.value)}
+              maxLength={8}
+              className={`${field} w-16 text-center text-2xl`}
+              aria-label="Ícone da tarefa"
+            />
+          </label>
+          <label className="block flex-1">
+            <span className={`text-[13px] ${MUTED}`}>Nome</span>
+            <input
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error === "name") setError(null);
+              }}
+              maxLength={80}
+              placeholder="Ex.: Trocar a água dos gatos"
+              aria-invalid={error === "name"}
+              className={`${field} w-full ${error === "name" ? "!border-[color:var(--late-ring)]" : ""}`}
+            />
+          </label>
+        </div>
+        {error === "name" && <Alert>Dê um nome à tarefa.</Alert>}
+
+        <div className={`${CARD} p-4`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold">Repetir a cada</span>
+            <Stepper value={interval} onChange={setIntervalDays} label="frequência" />
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {QUICK.map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setIntervalDays(n)}
+                aria-pressed={interval === n}
+                className={`rounded-full border px-3 py-1.5 text-[13px] font-medium ${FOCUS} ${
+                  interval === n
+                    ? "border-[color:var(--brand)] bg-[var(--brand)] text-white"
+                    : "border-[color:var(--line)] bg-[var(--card)]"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <p className={`mt-3 text-[13px] ${MUTED}`}>O ciclo recomeça a partir do dia em que a tarefa for feita.</p>
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-semibold">Tarefa ativa</p>
+            <p className={`text-[12.5px] ${MUTED}`}>Pausadas saem de Hoje e não contam na Saúde da Casa.</p>
+          </div>
+          <Switch
+            checked={active}
+            onChange={(v) => {
+              setActive(v);
+              if (error === "limit") setError(null);
+            }}
+            label="Tarefa ativa"
+          />
+        </div>
+
+        {error === "limit" && (
+          <Alert>
+            Você atingiu o limite de {FREE_LIMITS.tasks} tarefas ativas do plano grátis.{" "}
+            <Link href="/premium?why=tasks" className="font-semibold underline">
+              Conhecer o Plus
+            </Link>
+          </Alert>
+        )}
+
+        <div className={`${CARD} p-4 text-[14px]`}>
+          <p>
+            Agora: <b>{statusLabel}</b>
+          </p>
+          {existing && (
+            <p className={`mt-1 text-[13px] ${MUTED}`}>A nova frequência passa a valer no próximo “Feito”.</p>
+          )}
+        </div>
+
+        <button type="button" onClick={save} className={`${BTN} ${FOCUS}`}>
+          Salvar
+        </button>
+
+        {existing && !confirmDelete && (
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            className={`${BTN2} text-[color:var(--late-fg)] ${FOCUS}`}
+          >
+            Excluir tarefa
+          </button>
+        )}
+        {confirmDelete && (
+          <motion.div
+            role="alertdialog"
+            aria-label="Confirmar exclusão"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            transition={{ duration: 0.2 }}
+            className={`${TONE.late} overflow-hidden rounded-2xl`}
+          >
+            <div className="p-4">
+              <p className="font-semibold">Excluir esta tarefa?</p>
+              <p className="text-[13.5px]">O histórico dela some junto.</p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={() => setConfirmDelete(false)} className={`${BTN2} ${FOCUS}`}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={remove}
+                  className={`block w-full rounded-[14px] bg-[var(--late-ring)] px-4 py-3.5 font-semibold text-white ${FOCUS}`}
+                >
+                  Excluir
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {!existing && (
+          <details className={`${CARD} p-4`}>
+            <summary className={`cursor-pointer text-[14px] font-medium ${FOCUS}`}>Editar outra tarefa (demo)</summary>
+            <ul className="mt-3 flex flex-col gap-1 p-0">
+              {tasks.map((t) => (
+                <li key={t.id} className="list-none">
+                  <Link
+                    href={`/configuracao-tarefa?id=${t.id}`}
+                    className={`flex items-center gap-2 rounded-xl p-2 text-[14px] ${FOCUS}`}
+                  >
+                    <span aria-hidden>{t.emoji}</span>
+                    <span className="flex-1 truncate">{t.title}</span>
+                    {!t.is_active && <span className={`text-[12.5px] ${MUTED}`}>Pausada</span>}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </Screen>
+  );
+}

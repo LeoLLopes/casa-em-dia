@@ -1,0 +1,344 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Volume2, VolumeX } from "lucide-react";
+import { TaskCard } from "./task-card";
+import { useCelebration } from "@/hooks/use-celebration";
+import { MILESTONE_MESSAGES, gratitudeLine } from "@/lib/microcopy";
+import {
+  applyLog,
+  compareTasks,
+  getTaskStatus,
+  relativeDay,
+  toLocalYmd,
+  type Level,
+  type Member,
+  type Task,
+} from "@/lib/recurrence";
+
+type Props = {
+  initialTasks: Task[];
+  members: Member[];
+  currentUserId: string;
+  timeZone: string;
+  householdName: string;
+  /** dias seguidos com a casa sem atrasos (vem do servidor) */
+  streakDays?: number;
+  /**
+   * Persiste o log no Supabase. Se rejeitar, a UI desfaz a atualização otimista.
+   * Sem esta prop, o componente roda em modo demonstração.
+   */
+  onPersistLog?: (task: Task, doneAt: Date) => Promise<void>;
+};
+
+/** tempo em que o cartão fica na posição antiga, para a celebração ser vista */
+const SETTLE_MS = 1700;
+
+function greeting(now = new Date()) {
+  const h = now.getHours();
+  if (h < 12) return "Bom dia";
+  if (h < 18) return "Boa tarde";
+  return "Boa noite";
+}
+
+export function TodayScreen({
+  initialTasks,
+  members,
+  currentUserId,
+  timeZone,
+  householdName,
+  streakDays = 0,
+  onPersistLog,
+}: Props) {
+  const [tasks, setTasks] = useState(initialTasks);
+  /** id → nível anterior; mantém o cartão na seção antiga durante a celebração */
+  const [pinned, setPinned] = useState<Record<string, Level>>({});
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
+  const { celebrate, soundEnabled, toggleSound } = useCelebration();
+
+  const active = useMemo(() => tasks.filter((t) => t.is_active), [tasks]);
+
+  const health = useMemo(() => {
+    if (!active.length) return 100;
+    const onTime = active.filter((t) => getTaskStatus(t, timeZone).level !== "late").length;
+    return Math.round((onTime / active.length) * 100);
+  }, [active, timeZone]);
+
+  const effectiveLevel = useCallback(
+    (t: Task): Level => pinned[t.id] ?? getTaskStatus(t, timeZone).level,
+    [pinned, timeZone],
+  );
+
+  const { needsAttention, upToDate } = useMemo(() => {
+    const sorted = [...active].sort((a, b) => compareTasks(a, b, timeZone));
+    return {
+      needsAttention: sorted.filter((t) => effectiveLevel(t) !== "ok"),
+      upToDate: sorted.filter((t) => effectiveLevel(t) === "ok"),
+    };
+  }, [active, timeZone, effectiveLevel]);
+
+  // Progresso do dia, "tudo em ordem" apontando o amanhã e gratidão (dados dos próprios tasks)
+  const { pendingNow, doneToday, doneByMe, thanks } = useMemo(() => {
+    const today = toLocalYmd(new Date(), timeZone);
+    const doneTodayTasks = active.filter(
+      (t) => t.last_done_at && toLocalYmd(t.last_done_at, timeZone) === today,
+    );
+    const other = active
+      .filter((t) => {
+        if (!t.last_done_by || t.last_done_by === currentUserId || !t.last_done_at) return false;
+        const when = relativeDay(t.last_done_at, timeZone);
+        return when === "hoje" || when === "ontem";
+      })
+      .sort((a, b) => new Date(b.last_done_at!).getTime() - new Date(a.last_done_at!).getTime())[0];
+    const who = other && members.find((m) => m.user_id === other.last_done_by)?.display_name;
+    return {
+      // usa o nível real (não o "fixado"), para o número cair no instante do check
+      pendingNow: active.filter((t) => getTaskStatus(t, timeZone).level !== "ok").length,
+      doneToday: doneTodayTasks.length,
+      doneByMe: doneTodayTasks.filter((t) => t.last_done_by === currentUserId).length,
+      thanks: other
+        ? gratitudeLine(who ?? "Alguém", other.title, relativeDay(other.last_done_at!, timeZone))
+        : null,
+    };
+  }, [active, members, currentUserId, timeZone]);
+
+  const nextUp = upToDate[0];
+  const nextDays = nextUp ? getTaskStatus(nextUp, timeZone).daysLeft : 0;
+  const clearLine = [
+    doneByMe > 0 ? `Hoje você fez ${doneByMe} ${doneByMe === 1 ? "tarefa" : "tarefas"}.` : null,
+    nextUp ? `Próxima: ${nextUp.title}, ${nextDays === 1 ? "amanhã" : `em ${nextDays} dias`}.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const showToast = (text: string) => {
+    clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = setTimeout(() => setToast(null), 3200);
+  };
+
+  const handleComplete = useCallback(
+    (task: Task, origin: { x: number; y: number }) => {
+      const doneAt = new Date();
+      const previous = task;
+      const previousLevel = getTaskStatus(task, timeZone).level;
+
+      // 1) Recorrência dinâmica: o novo ciclo começa AGORA (UI otimista)
+      const next = tasks.map((t) =>
+        t.id === task.id ? applyLog(t, { doneAt, doneBy: currentUserId }, timeZone) : t,
+      );
+      setTasks(next);
+      setPinned((p) => ({ ...p, [task.id]: previousLevel }));
+      setTimeout(
+        () =>
+          setPinned((p) => {
+            const { [task.id]: _drop, ...rest } = p;
+            return rest;
+          }),
+        SETTLE_MS,
+      );
+
+      // 2) Marco: acabou a lista de pendências → confete + mensagem especial
+      const stillPending = next.some(
+        (t) => t.is_active && t.id !== task.id && getTaskStatus(t, timeZone).level !== "ok",
+      );
+      const wasPending = previousLevel !== "ok";
+      const clearedTheHouse = wasPending && !stillPending;
+
+      void celebrate({ milestone: clearedTheHouse, origin });
+      if (clearedTheHouse) setTimeout(() => showToast(MILESTONE_MESSAGES.house_clear), 600);
+
+      // 3) Persistência; em erro, reverte
+      if (onPersistLog) {
+        onPersistLog(task, doneAt).catch((err: unknown) => {
+          setTasks((cur) => cur.map((t) => (t.id === previous.id ? previous : t)));
+          setPinned((p) => {
+            const { [task.id]: _drop, ...rest } = p;
+            return rest;
+          });
+          const code = (err as { message?: string })?.message;
+          showToast(
+            code === "plan_limit_tasks"
+              ? "Você atingiu o limite do plano grátis."
+              : "Não consegui salvar. Tente de novo em instantes.",
+          );
+        });
+      }
+    },
+    [tasks, timeZone, currentUserId, celebrate, onPersistLog],
+  );
+
+  const renderCard = (t: Task) => (
+    <TaskCard
+      key={t.id}
+      task={t}
+      timeZone={timeZone}
+      members={members}
+      currentUserId={currentUserId}
+      onComplete={handleComplete}
+    />
+  );
+
+  return (
+    <main className="mx-auto min-h-dvh w-full max-w-md px-4 pb-28 pt-8">
+      <header className="mb-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[14px]" style={{ color: "var(--muted)" }}>
+              {greeting()}, {householdName}
+            </p>
+            <h1 className="font-[family-name:var(--font-display)] text-[34px] font-bold leading-[1.05] tracking-tight">
+              Hoje na casa
+            </h1>
+            {active.length > 0 && <DayProgress pending={pendingNow} done={doneToday} />}
+            {thanks && (
+              <p className="mt-1 text-[13px]" style={{ color: "var(--muted)" }}>
+                {thanks}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? "Desligar som de conquista" : "Ligar som de conquista"}
+            className="grid h-10 w-10 place-items-center rounded-full border outline-none focus-visible:ring-2"
+            style={{ borderColor: "var(--line)", background: "var(--card)", color: "var(--muted)" }}
+          >
+            {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+          </button>
+        </div>
+
+        <HouseHealth value={health} streakDays={streakDays} />
+      </header>
+
+      {active.length === 0 && (
+        <p className="rounded-2xl border p-5 text-[15px]" style={{ borderColor: "var(--line)", background: "var(--card)" }}>
+          Nenhuma tarefa ativa ainda. Escolha um modelo para começar em 30 segundos.
+        </p>
+      )}
+
+      {needsAttention.length > 0 && (
+        <section aria-labelledby="sec-attention" className="mb-7">
+          <h2 id="sec-attention" className="mb-3 font-[family-name:var(--font-display)] text-[19px] font-semibold">
+            Pede um tempinho
+            <span className="ml-2 text-[14px] font-medium" style={{ color: "var(--muted)" }}>
+              {needsAttention.length}
+            </span>
+          </h2>
+          <ul className="flex flex-col gap-2.5 p-0">{needsAttention.map(renderCard)}</ul>
+        </section>
+      )}
+
+      {needsAttention.length === 0 && active.length > 0 && (
+        <div
+          className="mb-7 rounded-2xl p-4"
+          style={{ background: "var(--ok-bg)", color: "var(--ok-fg)" }}
+        >
+          <p className="text-[15px] font-medium">{MILESTONE_MESSAGES.house_clear}</p>
+          {clearLine && <p className="mt-1 text-[13.5px]">{clearLine}</p>}
+        </div>
+      )}
+
+      {upToDate.length > 0 && (
+        <section aria-labelledby="sec-ok">
+          <h2 id="sec-ok" className="mb-3 font-[family-name:var(--font-display)] text-[19px] font-semibold">
+            Em dia
+            <span className="ml-2 text-[14px] font-medium" style={{ color: "var(--muted)" }}>
+              {upToDate.length}
+            </span>
+          </h2>
+          <ul className="flex flex-col gap-2.5 p-0">{upToDate.map(renderCard)}</ul>
+        </section>
+      )}
+
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            role="status"
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            className="fixed inset-x-4 bottom-6 mx-auto max-w-md rounded-2xl px-4 py-3 text-[14.5px] font-medium shadow-lg"
+            style={{ background: "var(--ink)", color: "var(--paper)" }}
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </main>
+  );
+}
+
+/* Linha de progresso do dia: o número "pula" a cada check; zerado vira "Dia fechado." */
+function DayProgress({ pending, done }: { pending: number; done: number }) {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+  }, []);
+
+  if (pending === 0) {
+    return (
+      <motion.p
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        className="mt-1 text-[14px] font-medium"
+        style={{ color: "var(--ok-fg)" }}
+      >
+        Dia fechado.
+      </motion.p>
+    );
+  }
+  return (
+    <p className="mt-1 text-[14px]" style={{ color: "var(--muted)" }}>
+      <motion.span
+        key={pending}
+        initial={mounted.current ? { scale: 1.35 } : false}
+        animate={{ scale: 1 }}
+        transition={{ type: "spring", stiffness: 500, damping: 18 }}
+        className="inline-block font-semibold tabular-nums"
+        style={{ color: "var(--ink)" }}
+      >
+        {pending}
+      </motion.span>{" "}
+      {pending === 1 ? "pede um tempinho" : "pedem um tempinho"}
+      {done > 0 && ` · ${done} ${done === 1 ? "feita" : "feitas"} hoje`}
+    </p>
+  );
+}
+
+/* Saúde da Casa: barra cooperativa, sem ranking entre moradores */
+function HouseHealth({ value, streakDays }: { value: number; streakDays: number }) {
+  return (
+    <div className="mt-5 rounded-2xl border p-3.5" style={{ borderColor: "var(--line)", background: "var(--card)" }}>
+      <div className="flex items-baseline justify-between">
+        <p className="text-[14px] font-medium">Saúde da Casa</p>
+        <p className="font-[family-name:var(--font-display)] text-[20px] font-bold tabular-nums">{value}%</p>
+      </div>
+      <div
+        className="mt-2 h-2 overflow-hidden rounded-full"
+        style={{ background: "var(--track)" }}
+        role="progressbar"
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Saúde da Casa"
+      >
+        <motion.div
+          className="h-full rounded-full"
+          style={{ background: value >= 80 ? "var(--ok-ring)" : value >= 50 ? "var(--soon-ring)" : "var(--late-ring)" }}
+          initial={false}
+          animate={{ width: `${value}%` }}
+          transition={{ type: "spring", stiffness: 140, damping: 22 }}
+        />
+      </div>
+      {streakDays > 0 && (
+        <p className="mt-2 text-[12.5px]" style={{ color: "var(--muted)" }}>
+          {streakDays} {streakDays === 1 ? "dia" : "dias"} com a casa em ordem
+        </p>
+      )}
+    </div>
+  );
+}

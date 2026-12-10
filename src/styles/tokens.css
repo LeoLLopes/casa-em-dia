@@ -1,0 +1,44 @@
+/* Importe em src/app/globals.css:  @import "../styles/tokens.css";
+   Fontes (src/app/layout.tsx):
+     import { Bricolage_Grotesque, Figtree } from "next/font/google";
+     const display = Bricolage_Grotesque({ subsets: ["latin"], variable: "--font-display" });
+     const body    = Figtree({ subsets: ["latin"], variable: "--font-body" });
+     <body className={`${display.variable} ${body.variable} font-[family-name:var(--font-body)]`}>
+*/
+
+:root {
+  --paper: #f1f5f2;      /* Névoa: fundo da tela */
+  --card: #ffffff;
+  --ink: #18262b;        /* Grafite */
+  --muted: #5c6e72;
+  --line: #dde5e1;
+  --track: #e4ebe7;      /* trilho do anel */
+
+  --brand: #1e8f6b;      /* Folha: ação e conclusão */
+
+  --ok-bg: #e2f3ea;   --ok-fg: #1b6b4f;   --ok-ring: #38b58a;
+  --soon-bg: #fff0cf; --soon-fg: #8a5a00; --soon-ring: #e8a317;
+  --late-bg: #fde4df; --late-fg: #a23b2a; --late-ring: #e5654f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1a1d;
+    --card: #17262a;
+    --ink: #e8f0ed;
+    --muted: #93a8ac;
+    --line: #243639;
+    --track: #223539;
+
+    --brand: #3cc79b;
+
+    --ok-bg: #173a2f;   --ok-fg: #8fe0bf;
+    --soon-bg: #3d3011; --soon-fg: #f3cd7a;
+    --late-bg: #412019; --late-fg: #f5a899;
+  }
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
