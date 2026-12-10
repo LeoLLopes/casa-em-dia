@@ -47,9 +47,6 @@ export default function SaudeDaCasaPage() {
               stroke={healthColor(health)}
               strokeWidth="12"
               strokeLinecap="round"
-              initial={{ pathLength: 0 }}
-              animate={{ pathLength: health / 100 }}
-              transition={{ duration: 1, ease: "easeOut" }}
             />
           </g>
           <text x="70" y="80" textAnchor="middle" fontSize="30" fontWeight="700" fill="var(--ink)" className={DISPLAY}>

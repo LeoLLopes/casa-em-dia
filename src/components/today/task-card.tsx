@@ -167,7 +167,7 @@ const CheckButton = forwardRef<HTMLButtonElement, CheckProps>(function CheckButt
       {/* trilho + progresso do ciclo */}
       <svg viewBox="0 0 56 56" className="absolute inset-0 -rotate-90" aria-hidden>
         <circle cx="28" cy="28" r={R} fill="none" stroke="var(--track)" strokeWidth="4" />
-        <motion.circle
+        <circle
           cx="28"
           cy="28"
           r={R}
@@ -175,9 +175,6 @@ const CheckButton = forwardRef<HTMLButtonElement, CheckProps>(function CheckButt
           stroke={celebrating ? "var(--brand)" : ringColor}
           strokeWidth="4"
           strokeLinecap="round"
-          initial={false}
-          animate={{ pathLength: celebrating ? 1 : Math.max(progress, 0.03) }}
-          transition={{ duration: celebrating ? 0.35 : 0.9, ease: "easeOut" }}
         />
       </svg>
 

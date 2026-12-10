@@ -11,7 +11,7 @@ export const FREE_LIMITS = { tasks: 12, members: 3 } as const;
 export const PLUS_LIMITS = { tasks: 200, members: 12 } as const;
 export const INVITE_CODE = "a1b2c3d4e5";
 export const HOUSE_NAME = "Casa da Marina";
-export const STREAK_DAYS = 4;
+export const STREAK_DAYS: number = 4;
 
 export type LogEntry = { id: string; by: string; taskTitle: string; when: string };
 type ToastState = { id: number; text: string } | null;
