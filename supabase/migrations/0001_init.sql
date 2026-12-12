@@ -1,6 +1,11 @@
 -- =====================================================================
--- Casa em Dia · Migration 0001
--- Tabelas, recorrência dinâmica (trigger), RLS por household e limites de plano
+-- Casa em Dia · Migration 0001 (versão 2: com blindagem de colunas)
+-- Tabelas, recorrência dinâmica (trigger), RLS por household e limites de plano.
+-- RODE UMA ÚNICA VEZ num projeto Supabase novo (SQL Editor → New query → Run).
+-- v2 corrige: (a) plano burlável por UPDATE direto em households;
+--             (b) recorrência burlável por UPDATE direto em tasks;
+--             (c) created_at/household_id de task_logs editáveis pelo cliente;
+--             (d) fuso horário inválido quebrando as contas de data.
 -- =====================================================================
 
 create extension if not exists pgcrypto;
@@ -240,12 +245,17 @@ create trigger task_logs_after_delete
   after delete on public.task_logs
   for each row execute function public.task_logs_after_delete();
 
--- 4) Tarefa nova: se o cliente não escalonar, vence hoje
+-- 4) Tarefa nova: sem data informada, vence hoje. O cliente pode escalonar o 1º vencimento
+--    (templates), mas só dentro de [hoje, hoje + ciclo]. SECURITY INVOKER de propósito:
+--    current_user precisa ser o papel real de quem chamou (authenticated/anon).
 create function public.tasks_before_insert() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql set search_path = public as $$
+declare v_today date := public.household_today(new.household_id);
 begin
   if new.next_due_on is null then
-    new.next_due_on := public.household_today(new.household_id);
+    new.next_due_on := v_today;
+  elsif current_user in ('anon', 'authenticated') then
+    new.next_due_on := least(greatest(new.next_due_on, v_today), v_today + new.interval_days);
   end if;
   return new;
 end $$;
@@ -314,12 +324,19 @@ create trigger members_enforce_limit
 create function public.create_household(p_name text, p_timezone text default 'America/Sao_Paulo',
                                         p_tags text[] default '{}')
 returns uuid language plpgsql security definer set search_path = public as $$
-declare v_id uuid;
+declare
+  v_id uuid;
+  v_tz text := coalesce(nullif(trim(p_timezone), ''), 'America/Sao_Paulo');
 begin
   if auth.uid() is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
 
+  -- fuso inválido (ex.: navegador devolveu algo estranho) cai no padrão em vez de quebrar a casa
+  if not exists (select 1 from pg_timezone_names where name = v_tz) then
+    v_tz := 'America/Sao_Paulo';
+  end if;
+
   insert into public.households (name, timezone, profile_tags, created_by)
-  values (coalesce(nullif(trim(p_name), ''), 'Nossa casa'), p_timezone, p_tags, auth.uid())
+  values (coalesce(nullif(trim(p_name), ''), 'Nossa casa'), v_tz, p_tags, auth.uid())
   returning id into v_id;
 
   insert into public.household_members (household_id, user_id, role)
@@ -435,6 +452,99 @@ create policy logs_undo on public.task_logs
 -- push_subscriptions: somente as minhas
 create policy push_own on public.push_subscriptions
   for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- =====================================================================
+-- BLINDAGEM: o cliente (anon/authenticated) NÃO escreve nas colunas "do sistema"
+--   Camada 1 · privilégios por coluna: o PostgREST recusa o UPDATE (erro 42501)
+--              antes mesmo de avaliar a RLS.
+--   Camada 2 · triggers-guarda: se alguém reabrir um GRANT por engano, ainda bloqueia.
+--   Quem PODE escrever nessas colunas: triggers SECURITY DEFINER de task_logs, as RPCs
+--   (create_household / join_household) e o service_role (webhook de cobrança).
+-- =====================================================================
+revoke all on all tables in schema public from anon;
+
+-- households: o cliente edita só nome, fuso e perfil. Nunca plan / plan_expires_at / invite_code.
+revoke insert, update on public.households from authenticated;
+grant  update (name, timezone, profile_tags) on public.households to authenticated;
+
+-- tasks: no INSERT o cliente nunca informa last_done_*; no UPDATE nunca toca recorrência nem casa.
+revoke insert, update on public.tasks from authenticated;
+grant  insert (household_id, title, emoji, category, micro_key, template_key,
+               interval_days, is_active, next_due_on) on public.tasks to authenticated;
+grant  update (title, emoji, category, micro_key, interval_days, is_active) on public.tasks to authenticated;
+
+-- task_logs: o cliente informa só tarefa, hora do feito e nota (household_id vem do trigger,
+-- done_by do auth.uid(), created_at do relógio do servidor → a janela de "desfazer" não é forjável).
+revoke insert on public.task_logs from authenticated;
+grant  insert (task_id, done_at, note) on public.task_logs to authenticated;
+
+-- Camada 2
+create function public.guard_households_columns() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if current_user in ('anon', 'authenticated') and (
+        new.plan            is distinct from old.plan
+     or new.plan_expires_at is distinct from old.plan_expires_at
+     or new.invite_code     is distinct from old.invite_code
+     or new.created_by      is distinct from old.created_by
+     or new.id              is distinct from old.id) then
+    raise exception 'column_locked' using errcode = '42501',
+      hint = 'plan, plan_expires_at e invite_code só mudam pelo servidor';
+  end if;
+  return new;
+end $$;
+
+create trigger households_guard_columns
+  before update on public.households
+  for each row execute function public.guard_households_columns();
+
+create function public.guard_tasks_columns() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    if tg_op = 'INSERT' then
+      if new.last_done_at is not null or new.last_done_by is not null then
+        raise exception 'column_locked' using errcode = '42501',
+          hint = 'last_done_* só mudam via task_logs';
+      end if;
+    elsif new.last_done_at is distinct from old.last_done_at
+       or new.last_done_by is distinct from old.last_done_by
+       or new.next_due_on  is distinct from old.next_due_on
+       or new.household_id is distinct from old.household_id then
+      raise exception 'column_locked' using errcode = '42501',
+        hint = 'recorrência só muda via task_logs';
+    end if;
+  end if;
+  return new;
+end $$;
+
+create trigger tasks_guard_columns
+  before insert or update on public.tasks
+  for each row execute function public.guard_tasks_columns();
+
+-- Fuso inválido quebraria "at time zone" e, com ele, TODO check da casa: valida em qualquer escrita.
+create function public.check_household_timezone() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not exists (select 1 from pg_timezone_names where name = new.timezone) then
+    raise exception 'invalid_timezone' using errcode = '22023';
+  end if;
+  return new;
+end $$;
+
+create trigger households_check_timezone
+  before insert or update of timezone on public.households
+  for each row execute function public.check_household_timezone();
+
+-- Funções: só usuário logado chama (anon e PUBLIC não).
+revoke execute on function
+  public.create_household(text, text, text[]), public.join_household(text),
+  public.household_health(uuid), public.is_household_member(uuid),
+  public.is_household_owner(uuid), public.household_today(uuid)
+  from public, anon;
+grant execute on function
+  public.is_household_member(uuid), public.is_household_owner(uuid), public.household_today(uuid)
+  to authenticated;
 
 -- Realtime: moradores veem o "Feito" dos outros na hora
 alter publication supabase_realtime add table public.tasks, public.task_logs;

@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import { Screen, ScreenHeader } from "@/components/ui/controls";
-import { FREE_LIMITS, PLUS_LIMITS, activeTasks, store, useDemo } from "@/lib/demo-store";
+import { HouseGate, type ReadyHouse } from "@/components/house/house-gate";
+import { FREE_LIMITS, PLUS_LIMITS, activeTasks, store } from "@/lib/demo-store";
 import { BTN, CARD, DISPLAY, FOCUS, MUTED, TONE } from "@/lib/ui";
 
 const INCLUDED = ["Recorrência dinâmica", "Lembretes no celular", "Saúde da Casa"];
@@ -30,14 +31,17 @@ function UsageBar({ label, used, limit }: { label: string; used: number; limit: 
 }
 
 export default function PremiumPage({ searchParams }: { searchParams: { why?: string } }) {
+  return <HouseGate>{(house) => <PremiumContent house={house} why={searchParams.why} />}</HouseGate>;
+}
+
+function PremiumContent({ house, why }: { house: ReadyHouse; why?: string }) {
   const router = useRouter();
-  const { tasks, members } = useDemo();
-  const why = searchParams.why;
+  const { tasks, members, limits } = house;
   const context =
     why === "tasks"
-      ? `Você chegou ao limite de ${FREE_LIMITS.tasks} tarefas ativas.`
+      ? `Você chegou ao limite de ${limits.tasks} tarefas ativas.`
       : why === "members"
-        ? `Sua casa já tem ${FREE_LIMITS.members} moradores.`
+        ? `Sua casa já tem ${limits.members} moradores.`
         : "Mais espaço para a casa crescer.";
 
   const goBack = () => (window.history.length > 1 ? router.back() : router.push("/hoje"));
@@ -57,8 +61,8 @@ export default function PremiumPage({ searchParams }: { searchParams: { why?: st
 
       <div className={`${CARD} mt-4 p-4`}>
         <p className="font-semibold">Seu uso</p>
-        <UsageBar label="Tarefas ativas" used={activeTasks(tasks).length} limit={FREE_LIMITS.tasks} />
-        <UsageBar label="Moradores" used={members.length} limit={FREE_LIMITS.members} />
+        <UsageBar label="Tarefas ativas" used={activeTasks(tasks).length} limit={limits.tasks} />
+        <UsageBar label="Moradores" used={members.length} limit={limits.members} />
       </div>
 
       <div className={`${CARD} mt-4 overflow-hidden text-[14.5px]`}>

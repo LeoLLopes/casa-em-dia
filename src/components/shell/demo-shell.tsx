@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Home, Users } from "lucide-react";
 import { INVITE_CODE, store, useDemo } from "@/lib/demo-store";
+import { useHouseContext } from "@/lib/house/house-provider";
 import { FOCUS } from "@/lib/ui";
 
 type Item = { href: string; label: string; match?: string };
@@ -13,8 +14,8 @@ type Item = { href: string; label: string; match?: string };
 /** Barra superior da demonstração: atalhos para todas as telas */
 export function DemoBar() {
   const pathname = usePathname();
-  const { tasks } = useDemo();
-  const firstId = tasks[0]?.id;
+  const { state } = useHouseContext();
+  const firstId = state.status === "ready" ? state.tasks[0]?.id : undefined;
   const items: Item[] = [
     { href: "/onboarding", label: "Onboarding" },
     { href: "/hoje", label: "Hoje na Casa" },
@@ -49,9 +50,6 @@ export function DemoBar() {
             </Link>
           );
         })}
-        <button type="button" onClick={store.reset} className={`${chip} ${FOCUS} border-[color:var(--line)] bg-[var(--card)]`}>
-          ↺ Reiniciar
-        </button>
       </nav>
     </div>
   );

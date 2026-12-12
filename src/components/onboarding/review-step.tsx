@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { Alert, Stepper, Switch } from "@/components/ui/controls";
-import { FREE_LIMITS } from "@/lib/demo-store";
 import type { DraftItem } from "@/lib/templates";
 import { BTN, CARD, DISPLAY, FOCUS, MUTED } from "@/lib/ui";
 
 export function ReviewStep({
   items,
   limitError,
+  limit,
+  existingActive,
+  saving,
+  saveError,
   onToggle,
   onInterval,
   onBack,
@@ -16,6 +19,10 @@ export function ReviewStep({
 }: {
   items: DraftItem[];
   limitError: boolean;
+  limit: number;
+  existingActive: number;
+  saving: boolean;
+  saveError: string | null;
   onToggle: (index: number) => void;
   onInterval: (index: number, value: number) => void;
   onBack: () => void;
@@ -32,12 +39,13 @@ export function ReviewStep({
       <p className={`mt-2 text-[15px] ${MUTED}`}>Ative o que fizer sentido e ajuste a frequência.</p>
 
       <p className="mt-4 text-[13.5px] font-medium">
-        {activeCount} de {FREE_LIMITS.tasks} tarefas ativas no plano grátis
+        {activeCount} de {limit} tarefas ativas no seu plano
+        {existingActive > 0 ? ` (além das ${existingActive} que você já tem)` : ""}
       </p>
       {limitError && (
         <div className="mt-2">
           <Alert>
-            O plano grátis permite {FREE_LIMITS.tasks} tarefas ativas.{" "}
+            Você atingiu o limite de tarefas ativas do seu plano.{" "}
             <Link href="/premium?why=tasks" className="font-semibold underline">
               Conhecer o Plus
             </Link>
@@ -63,8 +71,13 @@ export function ReviewStep({
         ))}
       </ul>
 
-      <button type="button" onClick={onStart} disabled={activeCount === 0} className={`${BTN} mt-6 ${FOCUS}`}>
-        Começar
+      {saveError && (
+        <div className="mt-4">
+          <Alert>{saveError}</Alert>
+        </div>
+      )}
+      <button type="button" onClick={onStart} disabled={activeCount === 0 || saving} className={`${BTN} mt-6 ${FOCUS}`}>
+        {saving ? "Salvando…" : "Começar"}
       </button>
       {activeCount === 0 && <p className={`mt-2 text-center text-[13px] ${MUTED}`}>Ative ao menos uma tarefa.</p>}
     </section>

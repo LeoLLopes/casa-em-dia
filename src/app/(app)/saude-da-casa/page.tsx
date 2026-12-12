@@ -3,25 +3,31 @@
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { Screen, ScreenHeader } from "@/components/ui/controls";
-import { STREAK_DAYS, activeTasks, healthColor, houseHealth, useDemo } from "@/lib/demo-store";
-import { DEMO_TZ } from "@/lib/mock";
-import { getTaskStatus } from "@/lib/recurrence";
+import { HouseGate } from "@/components/house/house-gate";
+import { activeTasks, healthColor, houseHealth } from "@/lib/demo-store";
+import { getTaskStatus, type Task } from "@/lib/recurrence";
 import { CARD, DISPLAY, FOCUS, MUTED, TONE } from "@/lib/ui";
 
 // Seis dias anteriores (ok / não) + hoje. A sequência de 4 dias vem dos 4 últimos.
 const FLAGS = [true, false, true, true, true, true];
 
-function weekdayLabels(): string[] {
-  const fmt = new Intl.DateTimeFormat("pt-BR", { weekday: "short", timeZone: DEMO_TZ });
+function weekdayLabels(timeZone: string): string[] {
+  const fmt = new Intl.DateTimeFormat("pt-BR", { weekday: "short", timeZone });
   return FLAGS.map((_, i) => fmt.format(new Date(Date.now() - (6 - i) * 86_400_000)).replace(".", ""));
 }
 
 export default function SaudeDaCasaPage() {
-  const { tasks } = useDemo();
+  return <HouseGate>{(house) => <SaudeContent tasks={house.tasks} timeZone={house.household.timezone} />}</HouseGate>;
+}
+
+// A sequência ainda não é calculada no banco: fica em 0 e o cartão some (em vez de mostrar número inventado).
+const streakDays: number = 0;
+
+function SaudeContent({ tasks, timeZone }: { tasks: Task[]; timeZone: string }) {
   const active = activeTasks(tasks);
-  const health = houseHealth(tasks);
-  const late = active.filter((t) => getTaskStatus(t, DEMO_TZ).level === "late");
-  const labels = weekdayLabels();
+  const health = houseHealth(tasks, timeZone);
+  const late = active.filter((t) => getTaskStatus(t, timeZone).level === "late");
+  const labels = weekdayLabels(timeZone);
 
   const phrase = !active.length
     ? "Nada para acompanhar ainda."
@@ -47,6 +53,9 @@ export default function SaudeDaCasaPage() {
               stroke={healthColor(health)}
               strokeWidth="12"
               strokeLinecap="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: health / 100 }}
+              transition={{ duration: 1, ease: "easeOut" }}
             />
           </g>
           <text x="70" y="80" textAnchor="middle" fontSize="30" fontWeight="700" fill="var(--ink)" className={DISPLAY}>
@@ -56,10 +65,11 @@ export default function SaudeDaCasaPage() {
         <p className="mt-2 text-[16px] font-medium">{phrase}</p>
       </div>
 
+      {streakDays > 0 && (
       <div className={`${CARD} mt-5 p-4`}>
         <p className="text-[14px] font-medium">Sequência da Casa em Ordem</p>
         <p className={`${DISPLAY} text-[26px] font-bold`}>
-          {STREAK_DAYS} {STREAK_DAYS === 1 ? "dia" : "dias"}
+          {streakDays} {streakDays === 1 ? "dia" : "dias"}
         </p>
         <div className="mt-3 flex justify-between">
           {FLAGS.map((ok, i) => (
@@ -84,6 +94,7 @@ export default function SaudeDaCasaPage() {
           </div>
         </div>
       </div>
+      )}
 
       <h2 className={`${DISPLAY} mb-3 mt-6 text-[19px] font-semibold`}>O que pesa agora</h2>
       {late.length ? (
@@ -97,7 +108,7 @@ export default function SaudeDaCasaPage() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{t.title}</span>
                   <span className={`${TONE.late} mt-0.5 inline-block rounded-full px-2 py-0.5 text-[12.5px] font-medium`}>
-                    {getTaskStatus(t, DEMO_TZ).label}
+                    {getTaskStatus(t, timeZone).label}
                   </span>
                 </span>
               </Link>

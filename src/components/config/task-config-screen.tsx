@@ -5,16 +5,20 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Alert, Screen, ScreenHeader, Stepper, Switch } from "@/components/ui/controls";
-import { FREE_LIMITS, store, useDemo } from "@/lib/demo-store";
-import { DEMO_TZ } from "@/lib/mock";
+import { HouseGate, type ReadyHouse } from "@/components/house/house-gate";
+import { store } from "@/lib/demo-store"; // só o aviso (toast)
+import { friendlyMessage, isPlanLimitError, logError } from "@/lib/house/errors";
 import { getTaskStatus, toLocalYmd, type Task } from "@/lib/recurrence";
 import { BTN, BTN2, CARD, FOCUS, MUTED, TONE } from "@/lib/ui";
 
 const QUICK = [1, 2, 3, 7, 14, 30];
 
 export function TaskConfigScreen({ taskId }: { taskId?: string }) {
-  const { tasks } = useDemo();
-  const found = taskId ? tasks.find((t) => t.id === taskId) : undefined;
+  return <HouseGate>{(house) => <TaskConfigContent house={house} taskId={taskId} />}</HouseGate>;
+}
+
+function TaskConfigContent({ house, taskId }: { house: ReadyHouse; taskId?: string }) {
+  const found = taskId ? house.tasks.find((t) => t.id === taskId) : undefined;
   // Guarda a última versão vista, para a tela não "piscar" depois de excluir
   const kept = useRef<Task | undefined>(found);
   if (found) kept.current = found;
@@ -33,49 +37,69 @@ export function TaskConfigScreen({ taskId }: { taskId?: string }) {
       </Screen>
     );
   }
-  return <TaskForm existing={existing} />;
+  return <TaskForm house={house} existing={existing} />;
 }
 
-function TaskForm({ existing }: { existing?: Task }) {
+function TaskForm({ house, existing }: { house: ReadyHouse; existing?: Task }) {
   const router = useRouter();
-  const { tasks } = useDemo();
+  const tasks = house.tasks;
   const [title, setTitle] = useState(existing?.title ?? "");
   const [emoji, setEmoji] = useState(existing?.emoji ?? "🏠");
   const [interval, setIntervalDays] = useState(existing?.interval_days ?? 7);
   const [active, setActive] = useState(existing?.is_active ?? true);
   const [error, setError] = useState<null | "name" | "limit">(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const othersActive = tasks.filter((t) => t.is_active && t.id !== existing?.id).length;
-  const statusLabel = existing ? getTaskStatus(existing, DEMO_TZ).label : "Vence hoje";
+  const statusLabel = existing ? getTaskStatus(existing, house.household.timezone).label : "Vence hoje";
 
-  function save() {
+  async function save() {
+    if (saving) return;
     if (!title.trim()) return setError("name");
-    if (active && othersActive >= FREE_LIMITS.tasks) return setError("limit");
+    if (active && othersActive >= house.limits.tasks) return setError("limit");
     const patch = { title: title.trim(), emoji: emoji.trim() || "🏠", interval_days: interval, is_active: active };
-    if (existing) {
-      store.updateTask(existing.id, patch);
-    } else {
-      store.addTask({
-        id: `task-${Date.now()}`,
-        household_id: "demo",
-        category: "casa",
-        micro_key: null,
-        last_done_at: null,
-        last_done_by: null,
-        next_due_on: toLocalYmd(new Date(), DEMO_TZ),
-        ...patch,
-      });
+    setSaving(true);
+    setSaveError(null);
+    try {
+      if (existing) {
+        await house.saveTask(existing.id, patch);
+      } else {
+        await house.createTasks([
+          {
+            ...patch,
+            category: "casa",
+            micro_key: null,
+            template_key: null,
+            next_due_on: toLocalYmd(new Date(), house.household.timezone),
+          },
+        ]);
+      }
+      store.showToast("Tarefa salva");
+      router.push("/hoje");
+    } catch (err) {
+      logError("configuração: salvar tarefa", err);
+      if (isPlanLimitError(err)) setError("limit");
+      else setSaveError(friendlyMessage(err));
+      setSaving(false);
     }
-    store.showToast("Tarefa salva");
-    router.push("/hoje");
   }
 
-  function remove() {
-    if (!existing) return;
-    store.removeTask(existing.id);
-    store.showToast("Tarefa excluída");
-    router.push("/hoje");
+  async function remove() {
+    if (!existing || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await house.removeTask(existing.id);
+      store.showToast("Tarefa excluída");
+      router.push("/hoje");
+    } catch (err) {
+      logError("configuração: excluir tarefa", err);
+      setSaveError(friendlyMessage(err));
+      setConfirmDelete(false);
+      setSaving(false);
+    }
   }
 
   const field = `${CARD} mt-1 h-14 px-3 ${FOCUS}`;
@@ -155,7 +179,7 @@ function TaskForm({ existing }: { existing?: Task }) {
 
         {error === "limit" && (
           <Alert>
-            Você atingiu o limite de {FREE_LIMITS.tasks} tarefas ativas do plano grátis.{" "}
+            Você atingiu o limite de {house.limits.tasks} tarefas ativas do seu plano.{" "}
             <Link href="/premium?why=tasks" className="font-semibold underline">
               Conhecer o Plus
             </Link>
@@ -171,8 +195,9 @@ function TaskForm({ existing }: { existing?: Task }) {
           )}
         </div>
 
-        <button type="button" onClick={save} className={`${BTN} ${FOCUS}`}>
-          Salvar
+        {saveError && <Alert>{saveError}</Alert>}
+        <button type="button" onClick={save} disabled={saving} className={`${BTN} ${FOCUS}`}>
+          {saving ? "Salvando…" : "Salvar"}
         </button>
 
         {existing && !confirmDelete && (
@@ -214,7 +239,7 @@ function TaskForm({ existing }: { existing?: Task }) {
 
         {!existing && (
           <details className={`${CARD} p-4`}>
-            <summary className={`cursor-pointer text-[14px] font-medium ${FOCUS}`}>Editar outra tarefa (demo)</summary>
+            <summary className={`cursor-pointer text-[14px] font-medium ${FOCUS}`}>Editar outra tarefa</summary>
             <ul className="mt-3 flex flex-col gap-1 p-0">
               {tasks.map((t) => (
                 <li key={t.id} className="list-none">

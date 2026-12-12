@@ -77,10 +77,10 @@ export function useDemo(): State {
 export const activeTasks = (tasks: Task[]) => tasks.filter((t) => t.is_active);
 
 /** % das tarefas ativas que NÃO estão atrasadas (mesma regra da função household_health) */
-export function houseHealth(tasks: Task[]): number {
+export function houseHealth(tasks: Task[], timeZone: string = DEMO_TZ): number {
   const a = activeTasks(tasks);
   if (!a.length) return 100;
-  const onTime = a.filter((t) => getTaskStatus(t, DEMO_TZ).level !== "late").length;
+  const onTime = a.filter((t) => getTaskStatus(t, timeZone).level !== "late").length;
   return Math.round((onTime / a.length) * 100);
 }
 

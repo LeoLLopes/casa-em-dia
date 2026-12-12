@@ -1,5 +1,5 @@
-import { DEMO_TZ } from "./mock";
-import { addDays, toLocalYmd, type Task } from "./recurrence";
+import type { NewTask } from "./tasks-api";
+import { addDays, toLocalYmd } from "./recurrence";
 
 export type ProfileKey = "gatos" | "cachorro" | "lava" | "junto";
 
@@ -35,33 +35,38 @@ const BY_PROFILE: Record<ProfileKey, Tpl[]> = {
   ],
 };
 
-export type DraftItem = Tpl & { id: string; active: boolean };
+/** origin: de qual template veio ("base", "gatos", …). Vai para tasks.template_key. */
+export type DraftItem = Tpl & { id: string; active: boolean; origin: string };
 
 /** Lista sugerida: rotina básica (lixo) + templates dos perfis escolhidos */
 export function buildDraft(selected: ProfileKey[]): DraftItem[] {
   const order: ProfileKey[] = ["gatos", "cachorro", "lava", "junto"];
-  return [...BASE, ...order.filter((k) => selected.includes(k)).flatMap((k) => BY_PROFILE[k])].map(
-    (t, i) => ({ ...t, id: `draft-${i}`, active: true }),
-  );
+  const groups: [string, Tpl[]][] = [
+    ["base", BASE],
+    ...order.filter((k) => selected.includes(k)).map((k): [string, Tpl[]] => [k, BY_PROFILE[k]]),
+  ];
+  return groups
+    .flatMap(([origin, list]) => list.map((t) => ({ ...t, origin })))
+    .map((t, i) => ({ ...t, id: `draft-${i}`, active: true }));
 }
 
-/** Converte o rascunho em tarefas, escalonando o 1º vencimento (hoje, amanhã, depois…) */
-export function draftToTasks(items: DraftItem[]): Task[] {
-  const today = toLocalYmd(new Date(), DEMO_TZ);
-  const stamp = Date.now();
+/**
+ * Linhas para INSERT em public.tasks (só colunas que o papel `authenticated` pode gravar).
+ * Escalona o 1º vencimento (hoje, amanhã, depois…) para a lista não nascer toda vencida;
+ * o banco ainda limita cada data a [hoje, hoje + ciclo].
+ */
+export function draftToRows(items: DraftItem[], timeZone: string): Omit<NewTask, "household_id">[] {
+  const today = toLocalYmd(new Date(), timeZone);
   return items
     .filter((i) => i.active)
     .map((i, idx) => ({
-      id: `tpl-${stamp}-${idx}`,
-      household_id: "demo",
       title: i.title,
       emoji: i.emoji,
       category: i.category,
       micro_key: i.micro,
+      template_key: i.origin,
       interval_days: i.interval,
       is_active: true,
-      last_done_at: null,
-      last_done_by: null,
       next_due_on: addDays(today, Math.min(idx % 3, i.interval)),
     }));
 }

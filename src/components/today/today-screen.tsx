@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Volume2, VolumeX } from "lucide-react";
 import { TaskCard } from "./task-card";
 import { useCelebration } from "@/hooks/use-celebration";
+import { friendlyMessage } from "@/lib/house/errors";
 import { MILESTONE_MESSAGES, gratitudeLine } from "@/lib/microcopy";
 import {
   applyLog,
@@ -52,6 +53,16 @@ export function TodayScreen({
   onPersistLog,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
+  // Fonte da verdade = banco. Quando o provider recarrega, adotamos os dados novos,
+  // exceto enquanto há gravação em andamento (senão o estado otimista "piscaria" de volta).
+  // Se a gravação falha, remontamos o cartão: isso cancela a celebração que já estava tocando.
+  const [resetKeys, setResetKeys] = useState<Record<string, number>>({});
+  const latestTasks = useRef(initialTasks);
+  const inflight = useRef(0);
+  useEffect(() => {
+    latestTasks.current = initialTasks;
+    if (inflight.current === 0) setTasks(initialTasks);
+  }, [initialTasks]);
   /** id → nível anterior; mantém o cartão na seção antiga durante a celebração */
   const [pinned, setPinned] = useState<Record<string, Level>>({});
   const [toast, setToast] = useState<string | null>(null);
@@ -150,21 +161,24 @@ export function TodayScreen({
       void celebrate({ milestone: clearedTheHouse, origin });
       if (clearedTheHouse) setTimeout(() => showToast(MILESTONE_MESSAGES.house_clear), 600);
 
-      // 3) Persistência; em erro, reverte
+      // 3) Persistência (o log já é registrado no console pelo provider). Em erro: reverte e AVISA o motivo.
       if (onPersistLog) {
-        onPersistLog(task, doneAt).catch((err: unknown) => {
-          setTasks((cur) => cur.map((t) => (t.id === previous.id ? previous : t)));
-          setPinned((p) => {
-            const { [task.id]: _drop, ...rest } = p;
-            return rest;
+        inflight.current += 1;
+        onPersistLog(task, doneAt)
+          .catch((err: unknown) => {
+            setTasks((cur) => cur.map((t) => (t.id === previous.id ? previous : t)));
+            setPinned((p) => {
+              const { [task.id]: _drop, ...rest } = p;
+              return rest;
+            });
+            setResetKeys((k) => ({ ...k, [task.id]: (k[task.id] ?? 0) + 1 }));
+            showToast(friendlyMessage(err));
+          })
+          .finally(() => {
+            inflight.current -= 1;
+            // terminou tudo: volta a refletir exatamente o que está no banco
+            if (inflight.current === 0) setTasks(latestTasks.current);
           });
-          const code = (err as { message?: string })?.message;
-          showToast(
-            code === "plan_limit_tasks"
-              ? "Você atingiu o limite do plano grátis."
-              : "Não consegui salvar. Tente de novo em instantes.",
-          );
-        });
       }
     },
     [tasks, timeZone, currentUserId, celebrate, onPersistLog],
@@ -172,7 +186,7 @@ export function TodayScreen({
 
   const renderCard = (t: Task) => (
     <TaskCard
-      key={t.id}
+      key={`${t.id}:${resetKeys[t.id] ?? 0}`}
       task={t}
       timeZone={timeZone}
       members={members}

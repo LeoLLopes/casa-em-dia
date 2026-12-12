@@ -1,31 +1,41 @@
 "use client";
 
 import Link from "next/link";
+import { HouseGate, type ReadyHouse } from "@/components/house/house-gate";
 import { Screen } from "@/components/ui/controls";
 import { gratitudeLine } from "@/lib/microcopy";
-import {
-  FREE_LIMITS,
-  HOUSE_NAME,
-  INVITE_CODE,
-  STREAK_DAYS,
-  activeTasks,
-  houseHealth,
-  useDemo,
-} from "@/lib/demo-store";
+import { INVITE_CODE, activeTasks, houseHealth } from "@/lib/demo-store";
+import { relativeDay } from "@/lib/recurrence";
 import { BTN, CARD, DISPLAY, FOCUS, MUTED, TONE } from "@/lib/ui";
 
 export default function CasaCompartilhadaPage() {
-  const { tasks, members, logs, weekDone } = useDemo();
-  const health = houseHealth(tasks);
+  return <HouseGate>{(house) => <CasaContent house={house} />}</HouseGate>;
+}
+
+// A sequência ainda não é calculada no banco: fica em 0 e a linha some.
+const streakDays: number = 0;
+
+function CasaContent({ house }: { house: ReadyHouse }) {
+  const { tasks, members, weekDone } = house;
+  const timeZone = house.household.timezone;
+  const nameOf = (id: string | null) =>
+    id === house.userId ? "Você" : (members.find((m) => m.user_id === id)?.display_name ?? "Alguém");
+  const logs = house.activity.map((a) => ({
+    id: a.id,
+    by: nameOf(a.done_by),
+    taskTitle: tasks.find((t) => t.id === a.task_id)?.title ?? "uma tarefa removida",
+    when: relativeDay(a.done_at, timeZone),
+  }));
+  const health = houseHealth(tasks, timeZone);
   const other = logs.find((l) => l.by !== "Você" && (l.when === "hoje" || l.when === "ontem"));
   const thanks = other ? gratitudeLine(other.by, other.taskTitle, other.when) : null;
-  const freeSlots = Math.max(0, FREE_LIMITS.members - members.length);
+  const freeSlots = Math.max(0, house.limits.members - members.length);
   const invite = `/convite/${INVITE_CODE}`;
 
   return (
     <Screen>
       <h1 className={`${DISPLAY} text-[34px] font-bold leading-[1.05] tracking-tight`}>Nossa casa</h1>
-      <p className={`text-[14px] ${MUTED}`}>{HOUSE_NAME}</p>
+      <p className={`text-[14px] ${MUTED}`}>{house.household.name}</p>
 
       <Link href="/saude-da-casa" className={`${CARD} mt-5 block p-4 ${FOCUS}`}>
         <div className="flex items-baseline justify-between">
@@ -35,13 +45,13 @@ export default function CasaCompartilhadaPage() {
         <p className="mt-1 text-[14px]">
           <b>{weekDone}</b> tarefas feitas pela casa
         </p>
-        <p className={`text-[13px] ${MUTED}`}>{STREAK_DAYS} dias em ordem</p>
+        {streakDays > 0 && <p className={`text-[13px] ${MUTED}`}>{streakDays} dias em ordem</p>}
       </Link>
 
       <div className="mb-3 mt-7 flex items-baseline justify-between">
         <h2 className={`${DISPLAY} text-[19px] font-semibold`}>Moradores</h2>
         <span className={`text-[13px] ${MUTED}`}>
-          {members.length} de {FREE_LIMITS.members}
+          {members.length} de {house.limits.members}
         </span>
       </div>
 
@@ -53,14 +63,15 @@ export default function CasaCompartilhadaPage() {
 
       <ul className="flex flex-col gap-2 p-0">
         {members.map((m) => {
-          const last = logs.find((l) => l.by === m.display_name);
+          const label = m.user_id === house.userId ? "Você" : m.display_name;
+          const last = logs.find((l) => l.by === label);
           return (
             <li key={m.user_id} className={`${CARD} flex list-none items-center gap-3 p-3`}>
               <span className={`grid h-10 w-10 place-items-center rounded-full text-xl ${TONE.ok}`} aria-hidden>
                 {m.avatar_emoji}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="font-semibold">{m.display_name}</p>
+                <p className="font-semibold">{label}</p>
                 <p className={`truncate text-[12.5px] ${MUTED}`}>
                   {last ? `Último: ${last.taskTitle} · ${last.when}` : "Ainda sem checks"}
                 </p>
@@ -110,7 +121,7 @@ export default function CasaCompartilhadaPage() {
         Convidar morador
       </Link>
       <Link href="/premium" className={`mt-3 block text-center text-[13px] underline ${MUTED}`}>
-        Plano grátis: {activeTasks(tasks).length}/{FREE_LIMITS.tasks} tarefas · {members.length}/{FREE_LIMITS.members} moradores
+        Plano grátis: {activeTasks(tasks).length}/{house.limits.tasks} tarefas · {members.length}/{house.limits.members} moradores
       </Link>
     </Screen>
   );
