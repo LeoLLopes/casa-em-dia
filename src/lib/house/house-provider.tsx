@@ -15,6 +15,7 @@ import {
 } from "../tasks-api";
 import type { Member, Task } from "../recurrence";
 import { DataError, friendlyMessage, isSessionError, logError } from "./errors";
+import { updateHouseName as updateHouseNameApi, updateProfileName as updateProfileNameApi } from "./settings-api";
 import {
   fetchActivity,
   fetchHousehold,
@@ -29,6 +30,7 @@ import {
 
 export type HouseData = {
   userId: string;
+  email: string | null;
   household: Household;
   tasks: Task[];
   members: Member[];
@@ -51,6 +53,12 @@ export type HouseActions = {
   createTasks: (rows: Omit<NewTask, "household_id">[]) => Promise<void>;
   saveTask: (id: string, patch: TaskPatch) => Promise<void>;
   removeTask: (id: string) => Promise<void>;
+  /** Nome da própria pessoa (profiles). */
+  updateProfileName: (name: string) => Promise<void>;
+  /** Nome da casa (households). Só o dono consegue; para membro a ação é recusada. */
+  updateHouseName: (name: string) => Promise<void>;
+  /** Encerra a sessão deste navegador (não derruba os outros aparelhos). */
+  signOut: () => Promise<void>;
 };
 
 type Ctx = { state: HouseState; actions: HouseActions };
@@ -68,6 +76,7 @@ export function HouseProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<HouseState>({ status: "loading" });
   const supabaseRef = useRef<SupabaseClient | null>(null);
   const userIdRef = useRef<string | null>(null);
+  const emailRef = useRef<string | null>(null);
   const dataRef = useRef<HouseData | null>(null);
   const seqRef = useRef(0);
   const lastLoadRef = useRef(0);
@@ -81,6 +90,7 @@ export function HouseProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.getUser();
       if (error || !data.user) throw new DataError("Sem sessão", { code: "no_session" });
       userIdRef.current = data.user.id;
+      emailRef.current = data.user.email ?? null;
     }
     const userId = userIdRef.current;
 
@@ -98,7 +108,7 @@ export function HouseProvider({ children }: { children: ReactNode }) {
       fetchWeekCount(supabase, household.id),
       fetchPlanLimits(supabase, household.plan),
     ]);
-    return { userId, household, tasks, members, activity, weekDone, limits };
+    return { userId, email: emailRef.current, household, tasks, members, activity, weekDone, limits };
   }, []);
 
   /** silent = recarga em segundo plano: se falhar, mantém o que já está na tela. */
@@ -141,11 +151,12 @@ export function HouseProvider({ children }: { children: ReactNode }) {
     };
   }, [load]);
 
-  const householdId = () => {
+  const requireData = () => {
     const d = dataRef.current;
     if (!d) throw new DataError("Casa ainda não carregada");
-    return d.household.id;
+    return d;
   };
+  const householdId = () => requireData().household.id;
 
   const actions = useMemo<HouseActions>(
     () => ({
@@ -190,6 +201,34 @@ export function HouseProvider({ children }: { children: ReactNode }) {
           throw err;
         }
         await load(false);
+      },
+
+      updateProfileName: async (name) => {
+        try {
+          await updateProfileNameApi(client(), requireData().userId, name);
+        } catch (err) {
+          logError("salvar o nome da pessoa", err);
+          throw err;
+        }
+        await load(false);
+      },
+
+      updateHouseName: async (name) => {
+        try {
+          await updateHouseNameApi(client(), householdId(), name);
+        } catch (err) {
+          logError("salvar o nome da casa", err);
+          throw err;
+        }
+        await load(false);
+      },
+
+      signOut: async () => {
+        // scope "local": sai só deste navegador (quem usa celular e computador não é deslogado dos dois).
+        // A biblioteca apaga a sessão local ANTES de avisar o servidor, então a saída deste aparelho
+        // não depende da rede. Se o servidor não confirmar a revogação, só registramos o erro.
+        const { error } = await client().auth.signOut({ scope: "local" });
+        if (error) logError("sair: este aparelho saiu, mas o servidor não confirmou a revogação", error);
       },
 
       removeTask: async (id) => {

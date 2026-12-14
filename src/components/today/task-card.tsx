@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { pickMessage } from "@/lib/microcopy";
 import {
@@ -78,6 +79,10 @@ export function TaskCard({ task, timeZone, members, currentUserId, onComplete }:
       style={{ borderColor: "var(--line)" }}
     >
       <div className="flex items-center gap-3">
+        <Link
+          href={`/configuracao-tarefa?id=${task.id}`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-xl outline-none focus-visible:ring-2"
+        >
         <div
           className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-2xl"
           style={{ background: style.bg }}
@@ -100,6 +105,7 @@ export function TaskCard({ task, timeZone, members, currentUserId, onComplete }:
             {lastDone}
           </p>
         </div>
+        </Link>
 
         <CheckButton
           ref={buttonRef}

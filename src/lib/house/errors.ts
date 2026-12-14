@@ -34,6 +34,8 @@ export function friendlyMessage(err: unknown): string {
   if (/SUPABASE_ENV_MISSING/.test(t)) return "O Supabase não está configurado. Confira o .env.local e reinicie o servidor.";
   if (isSessionError(err)) return "Sua sessão expirou. Entre de novo.";
   if (/permission denied|row-level security|column_locked|42501/i.test(t)) return "Você não tem permissão para essa ação.";
+  if (/owner_only/.test(t)) return "Só quem criou a casa pode mudar o nome dela.";
+  if (/invalid_name|profiles_display_name_len|households_name_len/.test(t)) return "O nome precisa ter de 1 a 60 caracteres.";
   if (/not_found/.test(t)) return "Não encontrei essa tarefa. Ela pode ter sido removida por outra pessoa.";
   if (/failed to fetch|networkerror|fetch failed|load failed/i.test(t)) {
     return "Sem conexão. Verifique a internet e tente de novo.";

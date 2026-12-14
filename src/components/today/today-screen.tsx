@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Volume2, VolumeX } from "lucide-react";
+import Link from "next/link";
+import { Plus, UserRound, Volume2, VolumeX } from "lucide-react";
+import { IconLink } from "@/components/ui/icon-link";
 import { TaskCard } from "./task-card";
 import { useCelebration } from "@/hooks/use-celebration";
 import { friendlyMessage } from "@/lib/house/errors";
@@ -213,6 +215,10 @@ export function TodayScreen({
               </p>
             )}
           </div>
+          <div className="flex shrink-0 gap-2">
+            <IconLink href="/configuracao-tarefa" label="Nova tarefa">
+              <Plus size={18} />
+            </IconLink>
           <button
             type="button"
             onClick={toggleSound}
@@ -223,6 +229,10 @@ export function TodayScreen({
           >
             {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
           </button>
+            <IconLink href="/configuracoes" label="Perfil e configurações">
+              <UserRound size={18} />
+            </IconLink>
+          </div>
         </div>
 
         <HouseHealth value={health} streakDays={streakDays} />
@@ -326,7 +336,11 @@ function DayProgress({ pending, done }: { pending: number; done: number }) {
 /* Saúde da Casa: barra cooperativa, sem ranking entre moradores */
 function HouseHealth({ value, streakDays }: { value: number; streakDays: number }) {
   return (
-    <div className="mt-5 rounded-2xl border p-3.5" style={{ borderColor: "var(--line)", background: "var(--card)" }}>
+    <Link
+      href="/saude-da-casa"
+      className="mt-5 block rounded-2xl border p-3.5 outline-none focus-visible:ring-2"
+      style={{ borderColor: "var(--line)", background: "var(--card)" }}
+    >
       <div className="flex items-baseline justify-between">
         <p className="text-[14px] font-medium">Saúde da Casa</p>
         <p className="font-[family-name:var(--font-display)] text-[20px] font-bold tabular-nums">{value}%</p>
@@ -353,6 +367,6 @@ function HouseHealth({ value, streakDays }: { value: number; streakDays: number 
           {streakDays} {streakDays === 1 ? "dia" : "dias"} com a casa em ordem
         </p>
       )}
-    </div>
+    </Link>
   );
 }

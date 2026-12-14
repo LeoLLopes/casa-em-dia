@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { HouseGate, type ReadyHouse } from "@/components/house/house-gate";
+import { UserRound } from "lucide-react";
 import { Screen } from "@/components/ui/controls";
+import { IconLink } from "@/components/ui/icon-link";
 import { gratitudeLine } from "@/lib/microcopy";
 import { INVITE_CODE, activeTasks, houseHealth } from "@/lib/demo-store";
 import { relativeDay } from "@/lib/recurrence";
@@ -34,8 +36,15 @@ function CasaContent({ house }: { house: ReadyHouse }) {
 
   return (
     <Screen>
-      <h1 className={`${DISPLAY} text-[34px] font-bold leading-[1.05] tracking-tight`}>Nossa casa</h1>
-      <p className={`text-[14px] ${MUTED}`}>{house.household.name}</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className={`${DISPLAY} text-[34px] font-bold leading-[1.05] tracking-tight`}>Nossa casa</h1>
+          <p className={`text-[14px] ${MUTED}`}>{house.household.name}</p>
+        </div>
+        <IconLink href="/configuracoes" label="Perfil e configurações">
+          <UserRound size={18} />
+        </IconLink>
+      </div>
 
       <Link href="/saude-da-casa" className={`${CARD} mt-5 block p-4 ${FOCUS}`}>
         <div className="flex items-baseline justify-between">

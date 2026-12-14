@@ -13,11 +13,11 @@ import { BTN, BTN2, CARD, FOCUS, MUTED, TONE } from "@/lib/ui";
 
 const QUICK = [1, 2, 3, 7, 14, 30];
 
-export function TaskConfigScreen({ taskId }: { taskId?: string }) {
-  return <HouseGate>{(house) => <TaskConfigContent house={house} taskId={taskId} />}</HouseGate>;
+export function TaskConfigScreen({ taskId, backTo = "/hoje" }: { taskId?: string; backTo?: string }) {
+  return <HouseGate>{(house) => <TaskConfigContent house={house} taskId={taskId} backTo={backTo} />}</HouseGate>;
 }
 
-function TaskConfigContent({ house, taskId }: { house: ReadyHouse; taskId?: string }) {
+function TaskConfigContent({ house, taskId, backTo }: { house: ReadyHouse; taskId?: string; backTo: string }) {
   const found = taskId ? house.tasks.find((t) => t.id === taskId) : undefined;
   // Guarda a última versão vista, para a tela não "piscar" depois de excluir
   const kept = useRef<Task | undefined>(found);
@@ -27,7 +27,7 @@ function TaskConfigContent({ house, taskId }: { house: ReadyHouse; taskId?: stri
   if (taskId && !existing) {
     return (
       <Screen>
-        <ScreenHeader title="Editar tarefa" backHref="/hoje" />
+        <ScreenHeader title="Editar tarefa" backHref={backTo} />
         <p className={`${CARD} p-4 text-[14.5px]`}>
           Não encontrei essa tarefa.{" "}
           <Link href="/configuracao-tarefa" className="font-semibold underline">
@@ -37,10 +37,10 @@ function TaskConfigContent({ house, taskId }: { house: ReadyHouse; taskId?: stri
       </Screen>
     );
   }
-  return <TaskForm house={house} existing={existing} />;
+  return <TaskForm house={house} existing={existing} backTo={backTo} />;
 }
 
-function TaskForm({ house, existing }: { house: ReadyHouse; existing?: Task }) {
+function TaskForm({ house, existing, backTo }: { house: ReadyHouse; existing?: Task; backTo: string }) {
   const router = useRouter();
   const tasks = house.tasks;
   const [title, setTitle] = useState(existing?.title ?? "");
@@ -77,7 +77,7 @@ function TaskForm({ house, existing }: { house: ReadyHouse; existing?: Task }) {
         ]);
       }
       store.showToast("Tarefa salva");
-      router.push("/hoje");
+      router.push(backTo);
     } catch (err) {
       logError("configuração: salvar tarefa", err);
       if (isPlanLimitError(err)) setError("limit");
@@ -93,7 +93,7 @@ function TaskForm({ house, existing }: { house: ReadyHouse; existing?: Task }) {
     try {
       await house.removeTask(existing.id);
       store.showToast("Tarefa excluída");
-      router.push("/hoje");
+      router.push(backTo);
     } catch (err) {
       logError("configuração: excluir tarefa", err);
       setSaveError(friendlyMessage(err));
@@ -106,7 +106,7 @@ function TaskForm({ house, existing }: { house: ReadyHouse; existing?: Task }) {
 
   return (
     <Screen>
-      <ScreenHeader title={existing ? "Editar tarefa" : "Nova tarefa"} backHref="/hoje" />
+      <ScreenHeader title={existing ? "Editar tarefa" : "Nova tarefa"} backHref={backTo} />
 
       <div className="flex flex-col gap-4">
         <div className="flex gap-3">
