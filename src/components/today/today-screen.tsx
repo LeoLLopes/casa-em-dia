@@ -32,7 +32,11 @@ type Props = {
    * Persiste o log no Supabase. Se rejeitar, a UI desfaz a atualização otimista.
    * Sem esta prop, o componente roda em modo demonstração.
    */
-  onPersistLog?: (task: Task, doneAt: Date) => Promise<void>;
+  onPersistLog?: (task: Task, doneAt: Date) => Promise<{ logId: string } | void>;
+  /** Desfaz um check (apaga o log). Sem esta prop, o "Desfazer" não aparece. */
+  onUndo?: (task: Task, logId: string) => Promise<void>;
+  /** taskId → logId dos checks desfazíveis agora (vem do banco; vale também depois de F5). */
+  undoableLogs?: Record<string, string>;
 };
 
 /** tempo em que o cartão fica na posição antiga, para a celebração ser vista */
@@ -53,6 +57,8 @@ export function TodayScreen({
   householdName,
   streakDays = 0,
   onPersistLog,
+  onUndo,
+  undoableLogs,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
   // Fonte da verdade = banco. Quando o provider recarrega, adotamos os dados novos,
@@ -67,7 +73,8 @@ export function TodayScreen({
   }, [initialTasks]);
   /** id → nível anterior; mantém o cartão na seção antiga durante a celebração */
   const [pinned, setPinned] = useState<Record<string, Level>>({});
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; action?: { label: string; onClick: () => void } } | null>(null);
+  const [undoingId, setUndoingId] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
   const { celebrate, soundEnabled, toggleSound } = useCelebration();
 
@@ -126,10 +133,27 @@ export function TodayScreen({
     .filter(Boolean)
     .join(" ");
 
-  const showToast = (text: string) => {
+  // com ação ("Desfazer") o aviso fica mais tempo na tela, para dar tempo de tocar
+  const showToast = (text: string, action?: { label: string; onClick: () => void }) => {
     clearTimeout(toastTimer.current);
-    setToast(text);
-    toastTimer.current = setTimeout(() => setToast(null), 3200);
+    setToast({ text, action });
+    toastTimer.current = setTimeout(() => setToast(null), action ? 6000 : 3200);
+  };
+
+  const handleUndo = async (task: Task, logId: string) => {
+    if (!onUndo || undoingId) return;
+    setUndoingId(task.id);
+    clearTimeout(toastTimer.current);
+    setToast(null); // fecha o aviso que oferecia o desfazer
+    try {
+      await onUndo(task, logId); // o provider já relê o banco: o cartão volta ao estado anterior
+      setResetKeys((k) => ({ ...k, [task.id]: (k[task.id] ?? 0) + 1 })); // cancela celebração em curso
+      showToast("Check desfeito.");
+    } catch (err) {
+      showToast(friendlyMessage(err));
+    } finally {
+      setUndoingId(null);
+    }
   };
 
   const handleComplete = useCallback(
@@ -161,21 +185,31 @@ export function TodayScreen({
       const clearedTheHouse = wasPending && !stillPending;
 
       void celebrate({ milestone: clearedTheHouse, origin });
-      if (clearedTheHouse) setTimeout(() => showToast(MILESTONE_MESSAGES.house_clear), 600);
+      if (clearedTheHouse && !onPersistLog) setTimeout(() => showToast(MILESTONE_MESSAGES.house_clear), 600);
 
       // 3) Persistência (o log já é registrado no console pelo provider). Em erro: reverte e AVISA o motivo.
       if (onPersistLog) {
         inflight.current += 1;
         onPersistLog(task, doneAt)
-          .catch((err: unknown) => {
-            setTasks((cur) => cur.map((t) => (t.id === previous.id ? previous : t)));
-            setPinned((p) => {
-              const { [task.id]: _drop, ...rest } = p;
-              return rest;
-            });
-            setResetKeys((k) => ({ ...k, [task.id]: (k[task.id] ?? 0) + 1 }));
-            showToast(friendlyMessage(err));
-          })
+          .then(
+            (res) => {
+              // gravou: confirma e oferece o Desfazer (o banco aceita por 10 min)
+              const logId = res && typeof res === "object" ? res.logId : undefined;
+              const text = clearedTheHouse
+                ? MILESTONE_MESSAGES.house_clear
+                : `Feito! Próxima vez em ${task.interval_days} ${task.interval_days === 1 ? "dia" : "dias"}.`;
+              showToast(text, logId && onUndo ? { label: "Desfazer", onClick: () => void handleUndo(task, logId) } : undefined);
+            },
+            (err: unknown) => {
+              setTasks((cur) => cur.map((t) => (t.id === previous.id ? previous : t)));
+              setPinned((p) => {
+                const { [task.id]: _drop, ...rest } = p;
+                return rest;
+              });
+              setResetKeys((k) => ({ ...k, [task.id]: (k[task.id] ?? 0) + 1 }));
+              showToast(friendlyMessage(err));
+            },
+          )
           .finally(() => {
             inflight.current -= 1;
             // terminou tudo: volta a refletir exatamente o que está no banco
@@ -183,7 +217,8 @@ export function TodayScreen({
           });
       }
     },
-    [tasks, timeZone, currentUserId, celebrate, onPersistLog],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tasks, timeZone, currentUserId, celebrate, onPersistLog, onUndo, undoingId],
   );
 
   const renderCard = (t: Task) => (
@@ -194,11 +229,17 @@ export function TodayScreen({
       members={members}
       currentUserId={currentUserId}
       onComplete={handleComplete}
+      canUndo={!!undoableLogs?.[t.id] && !!onUndo}
+      undoing={undoingId === t.id}
+      onUndo={() => {
+        const logId = undoableLogs?.[t.id];
+        if (logId) void handleUndo(t, logId);
+      }}
     />
   );
 
   return (
-    <main className="mx-auto min-h-dvh w-full max-w-md px-4 pb-28 pt-8">
+    <main className="mx-auto min-h-dvh w-full max-w-md px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-8">
       <header className="mb-6">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -285,10 +326,19 @@ export function TodayScreen({
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 24 }}
-            className="fixed inset-x-4 bottom-6 mx-auto max-w-md rounded-2xl px-4 py-3 text-[14.5px] font-medium shadow-lg"
+            className="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center gap-3 rounded-2xl px-4 py-3 text-[14.5px] font-medium shadow-lg"
             style={{ background: "var(--ink)", color: "var(--paper)" }}
           >
-            {toast}
+            <span className="flex-1">{toast.text}</span>
+            {toast.action && (
+              <button
+                type="button"
+                onClick={toast.action.onClick}
+                className="shrink-0 font-semibold underline outline-none focus-visible:ring-2"
+              >
+                {toast.action.label}
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

@@ -13,14 +13,14 @@ const TABS = [
   { href: "/casa-compartilhada", label: "Casa", Icon: Users },
 ];
 
-/** Abas Hoje | Casa (só aparecem nessas duas telas). Sem z-index: o aviso do Hoje fica por cima. */
+/** Abas Hoje | Casa (só nessas duas telas). z-20: acima do conteúdo (o botão de check usa transform e, sem isto, desenha por cima da barra); avisos usam z-30/z-40. */
 export function TabBar() {
   const pathname = usePathname();
   if (!TABS.some((t) => t.href === pathname)) return null;
   return (
     <nav
       aria-label="Navegação principal"
-      className="fixed inset-x-0 bottom-0 border-t border-[color:var(--line)] bg-[var(--card)] pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-x-0 bottom-0 z-20 border-t border-[color:var(--line)] bg-[var(--card)] pb-[env(safe-area-inset-bottom)]"
     >
       <div className="mx-auto flex max-w-md">
         {TABS.map(({ href, label, Icon }) => {

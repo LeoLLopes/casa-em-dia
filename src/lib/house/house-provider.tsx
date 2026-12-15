@@ -48,7 +48,7 @@ export type HouseActions = {
   /** Recarrega do banco; se falhar, mostra a tela de erro com "Tentar de novo". */
   reload: () => Promise<void>;
   /** Insere em task_logs (o trigger recalcula a tarefa) e sincroniza. Lança se falhar. */
-  completeTask: (task: Task, doneAt?: Date) => Promise<void>;
+  completeTask: (task: Task, doneAt?: Date) => Promise<{ logId: string }>;
   undoLog: (logId: string) => Promise<void>;
   createTasks: (rows: Omit<NewTask, "household_id">[]) => Promise<void>;
   saveTask: (id: string, patch: TaskPatch) => Promise<void>;
@@ -163,13 +163,15 @@ export function HouseProvider({ children }: { children: ReactNode }) {
       reload: () => load(false),
 
       completeTask: async (task, doneAt) => {
+        let logId: string;
         try {
-          await registerTaskLog(client(), task, { doneAt });
+          logId = (await registerTaskLog(client(), task, { doneAt })).id;
         } catch (err) {
           logError(`registrar check de "${task.title}"`, err);
           throw err;
         }
         await load(true); // sincroniza com o que o trigger calculou
+        return { logId };
       },
 
       undoLog: async (logId) => {

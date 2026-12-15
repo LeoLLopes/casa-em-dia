@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Alert, Screen, ScreenHeader, Stepper, Switch } from "@/components/ui/controls";
+import { EmojiPicker } from "@/components/ui/emoji-picker";
+import { DEFAULT_EMOJI } from "@/lib/emojis";
 import { HouseGate, type ReadyHouse } from "@/components/house/house-gate";
 import { store } from "@/lib/demo-store"; // só o aviso (toast)
 import { friendlyMessage, isPlanLimitError, logError } from "@/lib/house/errors";
@@ -44,7 +46,7 @@ function TaskForm({ house, existing, backTo }: { house: ReadyHouse; existing?: T
   const router = useRouter();
   const tasks = house.tasks;
   const [title, setTitle] = useState(existing?.title ?? "");
-  const [emoji, setEmoji] = useState(existing?.emoji ?? "🏠");
+  const [emoji, setEmoji] = useState(existing?.emoji ?? DEFAULT_EMOJI);
   const [interval, setIntervalDays] = useState(existing?.interval_days ?? 7);
   const [active, setActive] = useState(existing?.is_active ?? true);
   const [error, setError] = useState<null | "name" | "limit">(null);
@@ -59,7 +61,7 @@ function TaskForm({ house, existing, backTo }: { house: ReadyHouse; existing?: T
     if (saving) return;
     if (!title.trim()) return setError("name");
     if (active && othersActive >= house.limits.tasks) return setError("limit");
-    const patch = { title: title.trim(), emoji: emoji.trim() || "🏠", interval_days: interval, is_active: active };
+    const patch = { title: title.trim(), emoji: emoji || DEFAULT_EMOJI, interval_days: interval, is_active: active };
     setSaving(true);
     setSaveError(null);
     try {
@@ -102,27 +104,26 @@ function TaskForm({ house, existing, backTo }: { house: ReadyHouse; existing?: T
     }
   }
 
-  const field = `${CARD} mt-1 h-14 px-3 ${FOCUS}`;
 
   return (
     <Screen>
       <ScreenHeader title={existing ? "Editar tarefa" : "Nova tarefa"} backHref={backTo} />
 
       <div className="flex flex-col gap-4">
-        <div className="flex gap-3">
-          <label className="block">
-            <span className={`text-[13px] ${MUTED}`}>Ícone</span>
+        {/* mesma estrutura nas duas colunas: rótulo acima, controle de 56 px abaixo */}
+        <div className="grid grid-cols-[3.5rem_1fr] items-start gap-3">
+          <div>
+            <span id="icon-label" className={`mb-1 block text-[13px] ${MUTED}`}>
+              Ícone
+            </span>
+            <EmojiPicker value={emoji} onChange={setEmoji} labelledBy="icon-label" />
+          </div>
+          <div>
+            <label htmlFor="task-name" className={`mb-1 block text-[13px] ${MUTED}`}>
+              Nome
+            </label>
             <input
-              value={emoji}
-              onChange={(e) => setEmoji(e.target.value)}
-              maxLength={8}
-              className={`${field} w-16 text-center text-2xl`}
-              aria-label="Ícone da tarefa"
-            />
-          </label>
-          <label className="block flex-1">
-            <span className={`text-[13px] ${MUTED}`}>Nome</span>
-            <input
+              id="task-name"
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
@@ -131,9 +132,9 @@ function TaskForm({ house, existing, backTo }: { house: ReadyHouse; existing?: T
               maxLength={80}
               placeholder="Ex.: Trocar a água dos gatos"
               aria-invalid={error === "name"}
-              className={`${field} w-full ${error === "name" ? "!border-[color:var(--late-ring)]" : ""}`}
+              className={`${CARD} block h-14 w-full px-3 ${FOCUS} ${error === "name" ? "!border-[color:var(--late-ring)]" : ""}`}
             />
-          </label>
+          </div>
         </div>
         {error === "name" && <Alert>Dê um nome à tarefa.</Alert>}
 

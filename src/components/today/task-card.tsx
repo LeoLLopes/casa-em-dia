@@ -28,9 +28,13 @@ type Props = {
   currentUserId: string;
   /** Chamado no instante do toque. Atualização otimista e persistência ficam no pai. */
   onComplete: (task: Task, origin: { x: number; y: number }) => void;
+  /** Há um check seu, recente, que o banco ainda aceita desfazer (janela de 10 min). */
+  canUndo?: boolean;
+  undoing?: boolean;
+  onUndo?: () => void;
 };
 
-export function TaskCard({ task, timeZone, members, currentUserId, onComplete }: Props) {
+export function TaskCard({ task, timeZone, members, currentUserId, onComplete, canUndo, undoing, onUndo }: Props) {
   const reduceMotion = useReducedMotion();
   const [celebrating, setCelebrating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -101,9 +105,6 @@ export function TaskCard({ task, timeZone, members, currentUserId, onComplete }:
           >
             <span className="truncate">{celebrating ? "Feito agora" : status.label}</span>
           </p>
-          <p className="mt-1 truncate text-[12.5px]" style={{ color: "var(--muted)" }}>
-            {lastDone}
-          </p>
         </div>
         </Link>
 
@@ -117,6 +118,25 @@ export function TaskCard({ task, timeZone, members, currentUserId, onComplete }:
           onPress={handlePress}
         />
       </div>
+
+      {/* Fora do <Link>: o "desfazer" é um botão e não pode ficar dentro de um link. pl-14 = alinha com o texto. */}
+      <p className="mt-1 truncate pl-14 text-[12.5px]" style={{ color: "var(--muted)" }}>
+        {lastDone}
+        {canUndo && onUndo && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={undoing}
+              className="font-medium underline outline-none focus-visible:ring-2 disabled:opacity-60"
+              style={{ color: "var(--brand)" }}
+            >
+              {undoing ? "desfazendo…" : "desfazer"}
+            </button>
+          </>
+        )}
+      </p>
 
       <AnimatePresence initial={false}>
         {message && (

@@ -14,7 +14,7 @@ export function Screen({ children }: { children: ReactNode }) {
       initial={reduce ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25 }}
-      className="mx-auto min-h-dvh w-full max-w-md px-4 pb-28 pt-6"
+      className="mx-auto min-h-dvh w-full max-w-md px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6"
     >
       {children}
     </motion.main>
