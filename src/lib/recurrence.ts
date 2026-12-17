@@ -11,6 +11,8 @@ export type Task = {
   micro_key: string | null;
   interval_days: number;
   is_active: boolean;
+  /** origem no catálogo (ex.: "gato_caixa"); tarefas antigas ou criadas à mão podem não ter */
+  template_key?: string | null;
   last_done_at: string | null; // ISO
   last_done_by: string | null; // user id
   next_due_on: string; // 'YYYY-MM-DD' no fuso da casa

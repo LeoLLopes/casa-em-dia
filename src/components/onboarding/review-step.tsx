@@ -1,15 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { Alert, Stepper, Switch } from "@/components/ui/controls";
-import type { DraftItem } from "@/lib/templates";
-import { BTN, CARD, DISPLAY, FOCUS, MUTED } from "@/lib/ui";
+import { Alert } from "@/components/ui/controls";
+import { CATALOG, newActive, type Draft } from "@/lib/catalog";
+import { BTN, DISPLAY, FOCUS, MUTED, TONE } from "@/lib/ui";
+import { CategoryAccordion } from "./category-accordion";
 
 export function ReviewStep({
+  draft,
   items,
-  limitError,
-  limit,
+  planLimit,
   existingActive,
+  limitError,
   saving,
   saveError,
   onToggle,
@@ -17,69 +20,89 @@ export function ReviewStep({
   onBack,
   onStart,
 }: {
-  items: DraftItem[];
-  limitError: boolean;
-  limit: number;
+  draft: Draft;
+  items: Draft["items"];
+  /** teto de tarefas ativas do plano (plan_limits) */
+  planLimit: number;
+  /** tarefas que a casa já tem ativas (contam no teto) */
   existingActive: number;
+  limitError: boolean;
   saving: boolean;
   saveError: string | null;
-  onToggle: (index: number) => void;
-  onInterval: (index: number, value: number) => void;
+  onToggle: (key: string) => void;
+  onInterval: (key: string, value: number) => void;
   onBack: () => void;
   onStart: () => void;
 }) {
-  const activeCount = items.filter((i) => i.active).length;
+  const [open, setOpen] = useState<Set<string>>(() => new Set(draft.open));
+  const count = newActive(items).length;
+  const toggleOpen = (id: string) =>
+    setOpen((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
   return (
     <section className="pt-4">
       <button type="button" onClick={onBack} className={`text-sm ${MUTED} ${FOCUS}`}>
         ← Voltar
       </button>
       <p className={`mt-3 text-sm ${MUTED}`}>Passo 2 de 2</p>
-      <h1 className={`${DISPLAY} text-[30px] font-bold leading-tight`}>Sua lista está pronta</h1>
-      <p className={`mt-2 text-[15px] ${MUTED}`}>Ative o que fizer sentido e ajuste a frequência.</p>
+      <h1 className={`${DISPLAY} text-[30px] font-bold leading-tight`}>Sua lista sob medida</h1>
 
-      <p className="mt-4 text-[13.5px] font-medium">
-        {activeCount} de {limit} tarefas ativas no seu plano
-        {existingActive > 0 ? ` (além das ${existingActive} que você já tem)` : ""}
+      <p className={`${TONE.ok} mt-3 rounded-2xl px-4 py-3 text-[14px] leading-snug`}>
+        Pode avançar assim. Depois você ajusta ou ativa mais tarefas em <b>Perfil e casa</b>.
       </p>
-      {limitError && (
-        <div className="mt-2">
-          <Alert>
-            Você atingiu o limite de tarefas ativas do seu plano.{" "}
-            <Link href="/premium?why=tasks" className="font-semibold underline">
-              Conhecer o Plus
-            </Link>
-          </Alert>
-        </div>
+      {draft.trimmed > 0 && (
+        <p className={`mt-2 text-[13px] ${MUTED}`}>
+          Deixamos {draft.trimmed} {draft.trimmed === 1 ? "sugestão desligada" : "sugestões desligadas"} para caber no
+          limite do seu plano.
+        </p>
       )}
 
-      <ul className="mt-3 flex flex-col gap-2 p-0">
-        {items.map((it, i) => (
-          <li key={it.id} className={`${CARD} list-none p-3 transition-opacity ${it.active ? "" : "opacity-60"}`}>
-            <div className="flex items-center gap-3">
-              <span className="text-2xl" aria-hidden>
-                {it.emoji}
-              </span>
-              <p className="min-w-0 flex-1 truncate font-semibold">{it.title}</p>
-              <Switch checked={it.active} onChange={() => onToggle(i)} label={`Ativar ${it.title}`} />
-            </div>
-            <div className={`mt-2 flex items-center gap-2 pl-9 text-[13px] ${MUTED}`}>
-              A cada
-              <Stepper value={it.interval} onChange={(n) => onInterval(i, n)} label={`frequência de ${it.title}`} />
-            </div>
-          </li>
+      <ul className="mt-4 flex flex-col gap-2.5 p-0">
+        {draft.order.map((id) => (
+          <CategoryAccordion
+            key={id}
+            category={CATALOG.find((c) => c.id === id)!}
+            items={items}
+            open={open.has(id)}
+            onToggleOpen={() => toggleOpen(id)}
+            onToggleItem={onToggle}
+            onInterval={onInterval}
+          />
         ))}
       </ul>
 
-      {saveError && (
-        <div className="mt-4">
-          <Alert>{saveError}</Alert>
+      {/* espaço para o rodapé fixo não cobrir o fim da lista */}
+      <div aria-hidden className="h-32" />
+
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[color:var(--line)] bg-[var(--card)] px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3">
+        <div className="mx-auto max-w-md">
+          {limitError && (
+            <div className="mb-2">
+              <Alert>
+                Você atingiu o limite de {planLimit} tarefas ativas do seu plano.{" "}
+                <Link href="/premium?why=tasks" className="font-semibold underline">
+                  Conhecer o Plus
+                </Link>
+              </Alert>
+            </div>
+          )}
+          {saveError && (
+            <div className="mb-2">
+              <Alert>{saveError}</Alert>
+            </div>
+          )}
+          <button type="button" onClick={onStart} disabled={count === 0 || saving} className={`${BTN} ${FOCUS}`}>
+            {saving ? "Salvando…" : count === 0 ? "Ative ao menos uma tarefa" : `Começar com ${count} ${count === 1 ? "tarefa" : "tarefas"}`}
+          </button>
+          <p className={`mt-1.5 text-center text-[12.5px] ${MUTED}`}>
+            {existingActive + count} de {planLimit} vagas do plano em uso
+          </p>
         </div>
-      )}
-      <button type="button" onClick={onStart} disabled={activeCount === 0 || saving} className={`${BTN} mt-6 ${FOCUS}`}>
-        {saving ? "Salvando…" : "Começar"}
-      </button>
-      {activeCount === 0 && <p className={`mt-2 text-center text-[13px] ${MUTED}`}>Ative ao menos uma tarefa.</p>}
+      </div>
     </section>
   );
 }

@@ -3,7 +3,7 @@ import type { Member, Task } from "../recurrence";
 import { logError, raise } from "./errors";
 
 export const TASK_COLUMNS =
-  "id, household_id, title, emoji, category, micro_key, interval_days, is_active, last_done_at, last_done_by, next_due_on";
+  "id, household_id, title, emoji, category, micro_key, template_key, interval_days, is_active, last_done_at, last_done_by, next_due_on";
 
 export type Household = {
   id: string;

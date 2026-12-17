@@ -5,17 +5,18 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Screen } from "@/components/ui/controls";
 import type { ReadyHouse } from "@/components/house/house-gate";
+import { buildDraft, draftToRows, newActive, toggleFlag, type Draft, type ProfileFlag } from "@/lib/catalog";
 import { store } from "@/lib/demo-store"; // só o aviso (toast)
 import { friendlyMessage, isPlanLimitError, logError } from "@/lib/house/errors";
-import { buildDraft, draftToRows, type DraftItem, type ProfileKey } from "@/lib/templates";
 import { ProfileStep } from "./profile-step";
 import { ReviewStep } from "./review-step";
 
 export function OnboardingFlow({ house }: { house: ReadyHouse }) {
   const router = useRouter();
   const [step, setStep] = useState<0 | 1>(0);
-  const [selected, setSelected] = useState<ProfileKey[]>(["gatos"]);
-  const [items, setItems] = useState<DraftItem[]>([]);
+  const [selected, setSelected] = useState<ProfileFlag[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [items, setItems] = useState<Draft["items"]>([]);
   const [limitError, setLimitError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -24,37 +25,40 @@ export function OnboardingFlow({ house }: { house: ReadyHouse }) {
   const existingActive = house.tasks.filter((t) => t.is_active).length;
   const capacity = Math.max(0, house.limits.tasks - existingActive);
 
-  const toggleProfile = (k: ProfileKey) =>
-    setSelected((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
-
   const next = () => {
-    // já nasce respeitando as vagas do plano (descontando as tarefas que a casa tem ativas)
-    setItems(buildDraft(selected).map((it, i) => ({ ...it, active: i < capacity })));
+    // já nasce respeitando o perfil, o que a casa já tem e as vagas do plano
+    const d = buildDraft(selected, house.tasks, capacity);
+    setDraft(d);
+    setItems(d.items);
     setLimitError(false);
+    setSaveError(null);
     setStep(1);
   };
 
-  const toggleItem = (index: number) => {
-    const target = items[index];
-    if (!target.active && items.filter((i) => i.active).length >= capacity) {
-      setLimitError(true);
+  const toggleItem = (key: string) => {
+    const target = items.find((i) => i.key === key);
+    if (!target || target.existing) return;
+    if (!target.active && newActive(items).length >= capacity) {
+      setLimitError(true); // aviso amigável: o interruptor não muda
       return;
     }
     setLimitError(false);
-    setItems((cur) => cur.map((it, i) => (i === index ? { ...it, active: !it.active } : it)));
+    setItems((cur) => cur.map((it) => (it.key === key ? { ...it, active: !it.active } : it)));
   };
 
-  const setInterval_ = (index: number, value: number) =>
-    setItems((cur) => cur.map((it, i) => (i === index ? { ...it, interval: value } : it)));
+  const setInterval_ = (key: string, value: number) =>
+    setItems((cur) => cur.map((it) => (it.key === key ? { ...it, interval: value } : it)));
 
   const start = async () => {
     if (saving) return;
+    const rows = draftToRows(items, house.household.timezone);
+    if (!rows.length) return;
     setSaving(true);
     setSaveError(null);
     setLimitError(false);
     try {
       // uma única requisição: ou grava a lista inteira ou não grava nada
-      await house.createTasks(draftToRows(items, house.household.timezone));
+      await house.createTasks(rows);
       store.showToast("Lista pronta. Bom começo!");
       router.push("/hoje");
     } catch (err) {
@@ -67,22 +71,24 @@ export function OnboardingFlow({ house }: { house: ReadyHouse }) {
 
   return (
     <Screen>
+      {/* só opacidade: um transform no ancestral quebraria o rodapé fixo do passo 2 */}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={step}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.2 }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
         >
-          {step === 0 ? (
-            <ProfileStep selected={selected} onToggle={toggleProfile} onNext={next} />
+          {step === 0 || !draft ? (
+            <ProfileStep selected={selected} onToggle={(f) => setSelected((cur) => toggleFlag(cur, f))} onNext={next} />
           ) : (
             <ReviewStep
+              draft={draft}
               items={items}
-              limitError={limitError}
-              limit={capacity}
+              planLimit={house.limits.tasks}
               existingActive={existingActive}
+              limitError={limitError}
               saving={saving}
               saveError={saveError}
               onToggle={toggleItem}
